@@ -43,7 +43,7 @@ def test_bulk_add_uses_resolved_ids():
         def playlistItems(self): return Items()
 
     tracks = [MatchedTrack("A", "B", "v1", 1, "r", "ytm")]
-    assert youtube.bulk_add_video_ids(YT(), "PL", tracks) == (1, 0)
+    assert youtube.bulk_add_video_ids(YT(), "PL", tracks) == (1, [])
     assert calls[0]["snippet"]["resourceId"]["videoId"] == "v1"
 
 

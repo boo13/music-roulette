@@ -57,22 +57,54 @@ def get_client(config: Any) -> Any:
     return build("youtube", "v3", credentials=creds)
 
 
-def bulk_add_video_ids(yt: Any, playlist_id: str, tracks: list[MatchedTrack]) -> tuple[int, int]:
-    added = failed = 0
-    for track in tracks:
-        video_id = track.video_id if isinstance(track, MatchedTrack) else str(track.get("video_id", ""))
+RETRY_DELAY_S = 3.0
+
+
+def _insert(yt: Any, playlist_id: str, video_id: str) -> bool:
+    try:
+        yt.playlistItems().insert(
+            part="snippet",
+            body={"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}},
+        ).execute()
+        return True
+    except Exception:
+        return False
+
+
+def bulk_add_video_ids(yt: Any, playlist_id: str, tracks: list[MatchedTrack]) -> tuple[int, list[str]]:
+    added = 0
+    failed: list[str] = []
+    retry: list[tuple[int, str, str]] = []
+    for position, track in enumerate(tracks):
+        is_track = isinstance(track, MatchedTrack)
+        video_id = track.video_id if is_track else str(track.get("video_id", ""))
+        name = f"{track.artist} - {track.title}" if is_track else video_id
         if not video_id:
-            failed += 1
-            continue
-        try:
-            yt.playlistItems().insert(
-                part="snippet",
-                body={"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}},
-            ).execute()
+            failed.append(name)
+        elif _insert(yt, playlist_id, video_id):
             added += 1
-        except Exception:
-            failed += 1
+        else:
+            retry.append((position, video_id, name))
+    if retry:
+        # The first insert into a playlist created a moment ago can fail before YouTube has propagated it.
+        time.sleep(RETRY_DELAY_S)
+    for position, video_id, name in retry:
+        if _insert_at(yt, playlist_id, video_id, position):
+            added += 1
+        else:
+            failed.append(name)
     return added, failed
+
+
+def _insert_at(yt: Any, playlist_id: str, video_id: str, position: int) -> bool:
+    try:
+        yt.playlistItems().insert(
+            part="snippet",
+            body={"snippet": {"playlistId": playlist_id, "position": position, "resourceId": {"kind": "youtube#video", "videoId": video_id}}},
+        ).execute()
+        return True
+    except Exception:
+        return _insert(yt, playlist_id, video_id)
 
 
 def create_playlist(title: str, description: str, tracks: list[MatchedTrack], config: Any) -> Playlist:
@@ -88,12 +120,14 @@ def create_playlist(title: str, description: str, tracks: list[MatchedTrack], co
     if not playlist_id:
         raise DeliveryError("YouTube returned no playlist ID")
     added, failed = bulk_add_video_ids(yt, playlist_id, tracks)
-    if added != len(tracks):
+    needed = min(int(getattr(config, "min_tracks", 1)), len(tracks))
+    if added < needed:
         raise DeliveryError(
-            f"Created playlist {playlist_id}, but only {added} tracks were added ({failed} failed)",
+            f"Created playlist {playlist_id}, but only {added} tracks were added ({len(failed)} failed)",
             playlist_id=playlist_id,
         )
-    return Playlist("library", f"https://music.youtube.com/playlist?list={playlist_id}", playlist_id, title)
+    note = f"{added} of {len(tracks)} tracks were added; YouTube refused: {'; '.join(failed)}" if failed else ""
+    return Playlist("library", f"https://music.youtube.com/playlist?list={playlist_id}", playlist_id, title, note)
 
 
 def check(config: Any) -> tuple[bool, str]:
