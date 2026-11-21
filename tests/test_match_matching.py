@@ -107,3 +107,48 @@ def test_normalize_and_penalties_from_port():
 def test_instrumental_penalized_unless_requested():
     item = candidate("x", "Song (Instrumental)", "A")
     assert score_candidate("A", "Song", item).score < score_candidate("A", "Song", item, want_instrumental=True).score
+
+
+@pytest.mark.parametrize(
+    ("artist", "title", "alternate"),
+    [
+        ("Flowered Up", "Weekender", "Weekender (Beyond The Wizards Sleeve Re-Animation)"),
+        ("The Beat", "Mirror in the Bathroom", "Mirror in the Bathroom (Film Soundtrack Version)"),
+        ("Beggar & Co", "(Somebody) Help Me Out", "(Somebody) Help me Out (Elitechnique Remix) (feat. Elitechnique)"),
+    ],
+)
+def test_plain_recording_ranked_second_beats_alternate_version(artist, title, alternate):
+    results = [
+        candidate("alternate", alternate, artist),
+        candidate("plain", title, artist, 13 * 60),
+    ]
+    result = match_concept(one(artist, title), config(search=["ytm"]), search_fns={"ytm": lambda query, n: results})
+    assert result.tracks[0].video_id == "plain"
+
+
+def test_only_alternate_version_is_accepted_and_explained():
+    alternate = candidate(
+        "alternate",
+        "(Somebody) Help me Out (Elitechnique Remix) (feat. Elitechnique)",
+        "Beggar & Co",
+    )
+    result = match_concept(
+        one("Beggar & Co", "(Somebody) Help Me Out"),
+        config(search=["ytm"]),
+        search_fns={"ytm": lambda query, n: [alternate]},
+    )
+    assert result.tracks[0].video_id == "alternate"
+    assert result.tracks[0].reason == "only an alternate version was found: Elitechnique Remix"
+
+
+@pytest.mark.parametrize("suffix", ["Remastered", "2011 Remaster", "Single Version", '7" Single', "Mono", "Stereo"])
+def test_harmless_mastering_and_release_tags_are_not_alternate_versions(suffix):
+    scored = score_candidate("Band", "Song", candidate("x", f"Song ({suffix})", "Band"))
+    assert not scored.version_qualifiers
+    assert scored.score == 1.0
+
+
+def test_dash_suffixed_alternate_is_eligible_when_it_is_the_only_match():
+    item = candidate("x", "Song - Acoustic Version", "Band")
+    result = match_concept(one("Band", "Song"), config(search=["ytm"]), search_fns={"ytm": lambda query, n: [item]})
+    assert result.tracks[0].reason == "only an alternate version was found: Acoustic Version"

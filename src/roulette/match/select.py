@@ -21,8 +21,8 @@ def select_candidate(
     title_floor: float,
     artist_floor: float,
 ) -> tuple[dict[str, Any], MatchScore] | None:
-    eligible: list[tuple[dict[str, Any], MatchScore]] = []
-    for candidate in candidates:
+    eligible: list[tuple[int, dict[str, Any], MatchScore]] = []
+    for rank, candidate in enumerate(candidates):
         if not candidate.get("videoId") or not candidate.get("title"):
             continue
         scored = score_candidate(artist, title, candidate)
@@ -30,15 +30,20 @@ def select_candidate(
             continue
         if not scored.artist_ok or scored.artist_similarity < artist_floor:
             continue
-        eligible.append((candidate, scored))
+        eligible.append((rank, candidate, scored))
     if not eligible:
         return None
     eligible.sort(
         key=lambda item: (
-            item[1].score,
-            _duration(item[0]) is not None,
-            -abs((_duration(item[0]) or 240) - 240),
+            -item[2].score,
+            bool(item[2].version_qualifiers),
+            item[0],
+            not (120 <= (_duration(item[1]) or 0) <= 480),
+            abs((_duration(item[1]) or 240) - 240),
         ),
-        reverse=True,
     )
-    return eligible[0]
+    _, candidate, scored = eligible[0]
+    scored.only_alternate = bool(scored.version_qualifiers) and not any(
+        not item_score.version_qualifiers for _, _, item_score in eligible
+    )
+    return candidate, scored

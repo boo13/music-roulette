@@ -66,8 +66,11 @@ def match_concept(concept: Concept, config: Any, *, search_fns: dict[str, Search
         if video_id in seen_ids or title_key in seen_titles:
             dropped.append(Dropped(seed.artist, seed.title, "duplicate video or artist/title"))
             continue
-        penalties = f"; penalties: {', '.join(scored.penalties)}" if scored.penalties else ""
-        reason = f"title {scored.title_similarity:.2f}, {scored.artist_reason}{penalties}"
+        if scored.only_alternate:
+            reason = f"only an alternate version was found: {', '.join(scored.version_qualifiers)}"
+        else:
+            penalties = f"; penalties: {', '.join(scored.penalties)}" if scored.penalties else ""
+            reason = f"title {scored.title_similarity:.2f}, {scored.artist_reason}{penalties}"
         tracks.append(MatchedTrack(
             artist=seed.artist,
             title=seed.title,
