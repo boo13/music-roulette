@@ -1,0 +1,43 @@
+# Every model name lives here or in the user's config, never in code.
+
+[concept]
+providers = ["claude", "gemini", "codex"]
+taste = ""
+recent_genres = 10
+
+[concept.claude]
+route = "login"            # "login" runs the claude command; "api" uses ANTHROPIC_API_KEY
+model = "claude-opus-5-5"
+label = "Opus 5.5"
+timeout_s = 240
+
+[concept.gemini]
+route = "login"            # "login" runs agy on the Google login; "api" uses GEMINI_API_KEY
+model = "gemini-4-argon"
+label = "Argon"
+timeout_s = 240
+
+[concept.codex]
+route = "login"            # "login" runs codex exec; "api" uses OPENAI_API_KEY
+model = "gpt-5.6-sol"
+label = "Sol"
+timeout_s = 240
+
+[match]
+search = ["ytm", "ytdlp"]  # tried in order per track; "official" uses the YouTube Data API
+min_tracks = 8
+max_tracks = 24
+title_floor = 0.72
+artist_floor = 0.6
+
+[deliver]
+mode = "link"              # "link" needs no sign-in; "library" saves to a YouTube account
+outputs = ["terminal"]     # any of "terminal", "slack", "file"
+title_prefix = true        # "Opus 5.5: Disco in Orbit"
+
+[deliver.library]
+oauth_path = ""            # empty means <config dir>/oauth.json
+privacy = "unlisted"
+
+[deliver.slack]
+webhook_env = "ROULETTE_SLACK_WEBHOOK_URL"
