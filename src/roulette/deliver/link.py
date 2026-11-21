@@ -5,6 +5,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from roulette.types import RouletteError
+
 MAX_IDS = 50
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0 Safari/537.36"
 
@@ -15,7 +17,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def build_mint_url(video_ids: list[str]) -> str:
-    return "https://www.youtube.com/watch_videos?video_ids=" + ",".join(video_ids[:MAX_IDS])
+    if len(video_ids) > MAX_IDS:
+        raise RouletteError(f"Temporary links support at most {MAX_IDS} tracks; got {len(video_ids)}")
+    return "https://www.youtube.com/watch_videos?video_ids=" + ",".join(video_ids)
 
 
 def music_url_from_location(location: str) -> tuple[str, str]:

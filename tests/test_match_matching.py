@@ -141,6 +141,17 @@ def test_only_alternate_version_is_accepted_and_explained():
     assert result.tracks[0].reason == "only an alternate version was found: Elitechnique Remix"
 
 
+def test_alternate_from_first_source_defers_to_plain_recording_from_next_source():
+    calls = []
+    searches = {
+        "ytm": lambda query, n: calls.append("ytm") or [candidate("alternate", "Song (Club Mix)", "Band")],
+        "ytdlp": lambda query, n: calls.append("ytdlp") or [candidate("plain", "Song", "Band")],
+    }
+    result = match_concept(one("Band", "Song"), config(), search_fns=searches)
+    assert result.tracks[0].video_id == "plain"
+    assert calls == ["ytm", "ytdlp"]
+
+
 @pytest.mark.parametrize("suffix", ["Remastered", "2011 Remaster", "Single Version", '7" Single', "Mono", "Stereo"])
 def test_harmless_mastering_and_release_tags_are_not_alternate_versions(suffix):
     scored = score_candidate("Band", "Song", candidate("x", f"Song ({suffix})", "Band"))

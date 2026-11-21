@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import os
 import re
+import signal
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -38,20 +39,28 @@ def run(
 ) -> subprocess.CompletedProcess[str]:
     """Run a CLI headless and raise ProviderError with its output on failure."""
     try:
-        result = subprocess.run(
+        process = subprocess.Popen(
             cmd,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
             cwd=cwd,
             env=env,
             stdin=subprocess.DEVNULL,
+            start_new_session=True,
         )
+        stdout, stderr = process.communicate(timeout=timeout)
+        result = subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
     except FileNotFoundError as exc:
         raise ProviderError(
             f"{name}: command {cmd[0]} is not installed; install it or set [concept.{name}].command"
         ) from exc
     except subprocess.TimeoutExpired as exc:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
         raise ProviderError(f"{name}: timed out after {int(timeout)}s") from exc
     if result.returncode != 0:
         detail = tail(result.stderr) or tail(result.stdout)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -44,7 +45,8 @@ def _login(prompt: str, pc: ProviderConfig) -> str:
     with tempfile.TemporaryDirectory(prefix="roulette-codex-") as tmp:
         workdir = Path(tmp)
         (workdir / "schema.json").write_text(json.dumps(JSON_SCHEMA))
-        run(login_command(prompt, pc, workdir), name=NAME, timeout=pc.timeout_s, cwd=workdir)
+        env = {k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"}
+        run(login_command(prompt, pc, workdir), name=NAME, timeout=pc.timeout_s, cwd=workdir, env=env)
         out = workdir / "last_message.txt"
         text = out.read_text().strip() if out.exists() else ""
     if not text:
@@ -54,7 +56,11 @@ def _login(prompt: str, pc: ProviderConfig) -> str:
 
 def _api(prompt: str, pc: ProviderConfig) -> str:
     openai = import_sdk("openai", NAME, "openai")
-    client = openai.OpenAI(api_key=api_key("OPENAI_API_KEY", NAME), timeout=pc.timeout_s)
+    client = openai.OpenAI(
+        api_key=api_key("OPENAI_API_KEY", NAME),
+        timeout=pc.timeout_s,
+        max_retries=0,
+    )
     response = client.responses.create(
         model=pc.model,
         input=prompt,
@@ -80,10 +86,46 @@ def check_login(pc: ProviderConfig) -> tuple[bool, str]:
     status = (result.stdout + result.stderr).strip()
     if "not logged in" in status.lower():
         return False, f"{NAME}: not signed in; run `codex login`"
-    return True, f"{NAME}: codex is installed and signed in ({short(status, 60)}); model {pc.model} is checked on first use"
+    return True, f"{NAME}: codex is installed and signed in ({short(status, 60)}); model {pc.model} is not verified until first use or `roulette doctor --deep`"
 
 
 def list_api_models(pc: ProviderConfig) -> list[str]:
     openai = import_sdk("openai", NAME, "openai")
-    client = openai.OpenAI(api_key=api_key("OPENAI_API_KEY", NAME), timeout=30)
+    client = openai.OpenAI(
+        api_key=api_key("OPENAI_API_KEY", NAME),
+        timeout=pc.timeout_s,
+        max_retries=0,
+    )
     return [m.id for m in client.models.list()]
+
+
+def deep_check(pc: ProviderConfig, timeout_s: int) -> None:
+    if pc.route == "api":
+        openai = import_sdk("openai", NAME, "openai")
+        client = openai.OpenAI(
+            api_key=api_key("OPENAI_API_KEY", NAME),
+            timeout=timeout_s,
+            max_retries=0,
+        )
+        client.responses.create(model=pc.model, input="Reply with the single word ok.", max_output_tokens=4)
+        return
+    with tempfile.TemporaryDirectory(prefix="roulette-codex-") as tmp:
+        workdir = Path(tmp)
+        output = workdir / "last_message.txt"
+        command = [
+            binary(pc, "codex"),
+            "exec",
+            "--sandbox",
+            "read-only",
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--cd",
+            str(workdir),
+            "--output-last-message",
+            str(output),
+            "--model",
+            pc.model,
+            "Reply with the single word ok.",
+        ]
+        env = {k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"}
+        run(command, name=NAME, timeout=timeout_s, cwd=workdir, env=env)

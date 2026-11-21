@@ -37,3 +37,14 @@ def test_corrupt_file_is_reported(monkeypatch, tmp_path):
     path.write_text("not json")
     with pytest.raises(RouletteError, match="Corrupt run record"):
         state.load("2026-11-20")
+
+
+def test_lists_skip_corrupt_records_and_log_filename(monkeypatch, tmp_path, caplog):
+    use_data_dir(monkeypatch, tmp_path)
+    valid = state.RunRecord("2026-11-19", concept={"genre": "Valid"})
+    state.save(valid)
+    corrupt = tmp_path / "runs" / "2026-11-20.json"
+    corrupt.write_text("not json")
+    assert state.list_runs(1) == [valid]
+    assert state.recent_genres(1) == ["Valid"]
+    assert "2026-11-20.json" in caplog.text

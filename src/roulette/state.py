@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from dataclasses import asdict, dataclass, field
@@ -13,6 +14,7 @@ from roulette.config import data_dir
 from roulette.types import RouletteError
 
 STAGE_NAMES = ("concept", "match", "playlist", "delivered")
+log = logging.getLogger(__name__)
 
 
 def _pending_stages() -> dict[str, dict[str, str | None]]:
@@ -115,17 +117,23 @@ def save(record: RunRecord) -> None:
 
 
 def list_runs(limit: int | None = None) -> list[RunRecord]:
+    if limit is not None and limit <= 0:
+        return []
     directory = _runs_dir()
     if not directory.exists():
         return []
     paths = sorted(directory.glob("*.json"), reverse=True)
-    if limit is not None:
-        paths = paths[:max(0, limit)]
     records: list[RunRecord] = []
     for path in paths:
-        record = load(path.stem)
+        try:
+            record = load(path.stem)
+        except RouletteError as exc:
+            log.warning("Skipping corrupt run record %s: %s", path, exc)
+            continue
         if record is not None:
             records.append(record)
+        if limit is not None and len(records) >= max(0, limit):
+            break
     return records
 
 

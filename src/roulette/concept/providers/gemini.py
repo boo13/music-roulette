@@ -71,7 +71,10 @@ def parse_login_output(stdout: str) -> str:
 
 def _api(prompt: str, pc: ProviderConfig) -> str:
     genai = import_sdk("google.genai", NAME, "gemini")
-    client = genai.Client(api_key=api_key("GEMINI_API_KEY", NAME))
+    client = genai.Client(
+        api_key=api_key("GEMINI_API_KEY", NAME),
+        http_options={"timeout": pc.timeout_s * 1000},
+    )
     response = client.models.generate_content(
         model=pc.model,
         contents=prompt,
@@ -104,5 +107,22 @@ def check_login(pc: ProviderConfig) -> tuple[bool, str]:
 
 def list_api_models(pc: ProviderConfig) -> list[str]:
     genai = import_sdk("google.genai", NAME, "gemini")
-    client = genai.Client(api_key=api_key("GEMINI_API_KEY", NAME))
+    client = genai.Client(
+        api_key=api_key("GEMINI_API_KEY", NAME),
+        http_options={"timeout": pc.timeout_s * 1000},
+    )
     return [str(m.name).removeprefix("models/") for m in client.models.list()]
+
+
+def deep_check(pc: ProviderConfig, timeout_s: int) -> None:
+    if pc.route == "api":
+        genai = import_sdk("google.genai", NAME, "gemini")
+        client = genai.Client(
+            api_key=api_key("GEMINI_API_KEY", NAME),
+            http_options={"timeout": timeout_s * 1000},
+        )
+        client.models.generate_content(model=pc.model, contents="Reply with the single word ok.")
+        return
+    probe = ProviderConfig(**{**pc.__dict__, "timeout_s": timeout_s})
+    with tempfile.TemporaryDirectory(prefix="roulette-gemini-") as tmp:
+        run(login_command("Reply with the single word ok.", probe), name=NAME, timeout=timeout_s, cwd=tmp, env=_env())

@@ -35,6 +35,7 @@ def match_concept(concept: Concept, config: Any, *, search_fns: dict[str, Search
     seen_titles: set[tuple[str, str]] = set()
     for seed in concept.tracks:
         selected = None
+        alternate = None
         failures: list[str] = []
         for source in config.search:
             search_fn = searches.get(source)
@@ -54,9 +55,15 @@ def match_concept(concept: Concept, config: Any, *, search_fns: dict[str, Search
                 artist_floor=config.artist_floor,
             )
             if picked is not None:
-                selected = (source, *picked)
+                candidate, scored = picked
+                if scored.only_alternate:
+                    alternate = alternate or (source, candidate, scored)
+                    failures.append(f"{source} found only an alternate version")
+                    continue
+                selected = (source, candidate, scored)
                 break
             failures.append(f"{source} found no candidate above the title and artist floors")
+        selected = selected or alternate
         if selected is None:
             dropped.append(Dropped(seed.artist, seed.title, "; ".join(failures) or "no search sources configured"))
             continue

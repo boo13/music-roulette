@@ -83,4 +83,6 @@ class NotEnoughTracks(RouletteError):
 
 
 class DeliveryError(RouletteError):
-    pass
+    def __init__(self, message: str, *, playlist_id: str = ""):
+        super().__init__(message)
+        self.playlist_id = playlist_id

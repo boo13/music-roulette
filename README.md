@@ -7,7 +7,7 @@ Music Roulette turns a short playlist concept into a matched YouTube Music playl
 The default link mode needs no Google account and should produce a first playlist in under five minutes.
 
 ```sh
-uv tool install git+<repo-url>
+uv tool install git+https://github.com/boo13/music-roulette
 roulette init
 roulette make
 ```

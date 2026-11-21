@@ -45,3 +45,17 @@ def test_bulk_add_uses_resolved_ids():
     tracks = [MatchedTrack("A", "B", "v1", 1, "r", "ytm")]
     assert youtube.bulk_add_video_ids(YT(), "PL", tracks) == (1, 0)
     assert calls[0]["snippet"]["resourceId"]["videoId"] == "v1"
+
+
+def test_check_reports_quota_without_sign_in_advice(monkeypatch, tmp_path):
+    path = tmp_path / "oauth.json"
+    path.write_text(json.dumps({"refresh_token": "r", "client_id": "i", "client_secret": "s"}))
+
+    class QuotaError(Exception):
+        resp = SimpleNamespace(status=403)
+
+    monkeypatch.setattr(youtube, "get_client", lambda config: (_ for _ in ()).throw(QuotaError("quotaExceeded")))
+    ok, message = youtube.check(SimpleNamespace(oauth_path=path))
+    assert not ok
+    assert "retry tomorrow" in message
+    assert "sign-in" not in message.lower() and "setup again" not in message.lower()

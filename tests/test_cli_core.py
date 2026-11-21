@@ -102,6 +102,18 @@ def test_full_make_and_second_make_reuses_playlist(monkeypatch, isolated, object
     assert "https://music.example/list" in capsys.readouterr().out
 
 
+def test_make_terminal_prints_url_once(monkeypatch, isolated, objects, capsys):
+    install_fakes(monkeypatch, objects)
+
+    def send(text, config):
+        print(text)
+        return {name: True for name in config.outputs}
+
+    monkeypatch.setattr(cli.deliver_module, "send_outputs", send)
+    assert cli.main(["make", "--date", "2026-11-20"]) == 0
+    assert capsys.readouterr().out.count("https://music.example/list") == 1
+
+
 def test_failed_output_retries_only_failure_without_rebuilding(monkeypatch, isolated, objects):
     config, _ = isolated
     config.write_text(config_text('["terminal", "slack"]'))
@@ -208,6 +220,29 @@ def test_history_plain_and_json(monkeypatch, isolated, objects, capsys):
     assert rows[0]["kept"] == 1
 
 
+def test_history_columns_are_padded(monkeypatch, isolated, objects, capsys):
+    install_fakes(monkeypatch, objects)
+    assert cli.main(["make", "--date", "2026-11-20", "--no-send"]) == 0
+    capsys.readouterr()
+    assert cli.main(["history"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].index("genre") == lines[1].index("Dunedin")
+    assert lines[0].index("delivered") == lines[1].index("done")
+
+
+def test_links_columns_are_padded(monkeypatch, isolated, objects, capsys):
+    concept, result, playlist = objects
+    playlist.url = "https://music.example/?v=v1&list=list"
+    install_fakes(monkeypatch, (concept, result, playlist))
+    assert cli.main(["make", "--date", "2026-11-20", "--no-send"]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(cli.link, "resolve_queue", lambda *args: [("v1", "title")])
+    assert cli.main(["links"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].index("state") == lines[1].index("alive")
+    assert lines[0].index("tracks") == lines[1].rindex("1")
+
+
 def test_doctor_offline_skips_network(monkeypatch, isolated, capsys):
     monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/yt-dlp")
     monkeypatch.setattr(cli.search_ytm, "search", lambda *a: pytest.fail("network search called"))
@@ -216,6 +251,41 @@ def test_doctor_offline_skips_network(monkeypatch, isolated, capsys):
     output = capsys.readouterr().out
     assert "WARN provider claude" in output
     assert "WARN temporary link" in output
+
+
+def test_doctor_warns_for_unverified_login_model_and_deep_calls_provider(monkeypatch, isolated, capsys):
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/tool")
+    monkeypatch.setattr(cli.providers, "check", lambda pc: (True, "signed in; model is not verified until first use or `roulette doctor --deep`"))
+    monkeypatch.setattr(cli.search_ytm, "search", lambda *args: [{"videoId": "v"}])
+    monkeypatch.setattr(cli.link, "mint_link", lambda ids: ("list", "https://music.example/?v=v"))
+    monkeypatch.setattr(cli.link, "resolve_queue", lambda *args: [("v", "title")])
+    assert cli.main(["doctor"]) == 0
+    assert "WARN provider claude" in capsys.readouterr().out
+
+    called = []
+    monkeypatch.setattr(cli.providers, "deep_check", lambda pc: called.append(pc.model) or (True, "real call completed"))
+    assert cli.main(["doctor", "--deep"]) == 0
+    assert called
+    assert "OK provider claude" in capsys.readouterr().out
+
+
+def test_doctor_rejects_deep_offline(isolated, capsys):
+    assert cli.main(["doctor", "--deep", "--offline"]) == 1
+    assert "cannot be combined" in capsys.readouterr().err
+
+
+def test_doctor_deep_retired_model_is_fail_even_with_fallback(monkeypatch, isolated):
+    config, _ = isolated
+    config.write_text(config_text().replace('providers = ["claude"]', 'providers = ["claude", "codex"]'))
+    monkeypatch.setattr(cli.providers, "deep_check", lambda pc: (
+        (False, f"{pc.name}: configured model failed a real call (model_retired); set [concept.{pc.name}].model")
+        if pc.name == "claude"
+        else (True, "real call completed")
+    ))
+    monkeypatch.setattr(cli.search_ytm, "search", lambda *args: [{"videoId": "v"}])
+    monkeypatch.setattr(cli.link, "mint_link", lambda ids: ("list", "https://music.example/?v=v"))
+    monkeypatch.setattr(cli.link, "resolve_queue", lambda *args: [("v", "title")])
+    assert cli.main(["doctor", "--deep"]) == 1
 
 
 def test_init_yes_writes_loadable_overrides(monkeypatch, tmp_path, capsys):

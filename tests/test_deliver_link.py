@@ -6,9 +6,9 @@ import pytest
 from roulette.deliver import link
 
 
-def test_build_mint_url_caps_at_fifty_ids():
-    url = link.build_mint_url([f"id{number:02d}" for number in range(60)])
-    assert url.endswith("id49")
+def test_build_mint_url_rejects_more_than_fifty_ids():
+    with pytest.raises(Exception, match="at most 50 tracks"):
+        link.build_mint_url([f"id{number:02d}" for number in range(60)])
 
 
 def test_music_url_from_location_rewrites_host():

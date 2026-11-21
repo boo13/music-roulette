@@ -10,7 +10,7 @@ from roulette.config import ProviderConfig
 
 MODULES: dict[str, ModuleType] = {"claude": claude, "gemini": gemini, "codex": codex}
 
-__all__ = ["MODULES", "ProviderError", "check", "classify", "get"]
+__all__ = ["MODULES", "ProviderError", "check", "classify", "deep_check", "get"]
 
 
 def get(name: str) -> ModuleType:
@@ -42,3 +42,18 @@ def check(pc: ProviderConfig) -> tuple[bool, str]:
     if pc.model not in models:
         return False, f"{pc.name}: model {pc.model} is no longer offered; set [concept.{pc.name}].model"
     return True, f"{pc.name}: API key works and model {pc.model} is offered"
+
+
+def deep_check(pc: ProviderConfig, timeout_s: int = 60) -> tuple[bool, str]:
+    try:
+        module = get(pc.name)
+        module.deep_check(pc, timeout_s)
+    except Exception as exc:
+        reason = classify(exc)
+        fix = (
+            f"; set [concept.{pc.name}].model to a supported model"
+            if reason == "model_retired"
+            else ""
+        )
+        return False, f"{pc.name}: configured model failed a real call ({reason}): {short(str(exc), 160)}{fix}"
+    return True, f"{pc.name}: configured model completed a real call"

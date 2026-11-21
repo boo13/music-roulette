@@ -89,7 +89,10 @@ def create_playlist(title: str, description: str, tracks: list[MatchedTrack], co
         raise DeliveryError("YouTube returned no playlist ID")
     added, failed = bulk_add_video_ids(yt, playlist_id, tracks)
     if added != len(tracks):
-        raise DeliveryError(f"Created playlist {playlist_id}, but only {added} tracks were added ({failed} failed)")
+        raise DeliveryError(
+            f"Created playlist {playlist_id}, but only {added} tracks were added ({failed} failed)",
+            playlist_id=playlist_id,
+        )
     return Playlist("library", f"https://music.youtube.com/playlist?list={playlist_id}", playlist_id, title)
 
 
@@ -109,8 +112,13 @@ def check(config: Any) -> tuple[bool, str]:
         return False, str(exc) + warning
     except Exception as exc:
         name = type(exc).__name__
-        text = str(exc).lower()
+        content = getattr(exc, "content", b"")
+        body = content.decode(errors="replace") if isinstance(content, bytes) else str(content)
+        text = f"{exc} {body}".lower()
         status = getattr(getattr(exc, "resp", None), "status", None)
+        compact = text.replace("_", "").replace(" ", "")
+        if status == 403 and any(reason.lower() in compact for reason in ("quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded")):
+            return False, "YouTube quota is exhausted; retry tomorrow." + warning
         if name == "RefreshError" or status in (401, 403) or "invalid_grant" in text:
             return False, "Authorization rejected: run YouTube setup again." + warning
         return False, "YouTube verification unavailable: check the network and try again." + warning

@@ -72,6 +72,7 @@ def _parser() -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor")
     doctor.add_argument("--json", action="store_true")
     doctor.add_argument("--offline", action="store_true")
+    doctor.add_argument("--deep", action="store_true")
 
     init = commands.add_parser("init")
     init.add_argument("--yes", action="store_true")
@@ -206,6 +207,7 @@ def _make(args: argparse.Namespace) -> int:
     else:
         playlist = _restore_playlist(record.playlist)
 
+    terminal_just_sent = False
     if record.stages["delivered"]["status"] != "done":
         if args.no_send:
             _stage(record, "delivered", "done")
@@ -213,7 +215,7 @@ def _make(args: argparse.Namespace) -> int:
             pending = [name for name in config.outputs if not record.outputs_sent.get(name)]
             retry_config = copy.copy(config)
             retry_config.outputs = pending
-            text = deliver_module.message(concept, result, playlist)
+            text = deliver_module.message(concept, result, playlist, config)
             redirect = contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext()
             try:
                 with redirect:
@@ -235,7 +237,9 @@ def _make(args: argparse.Namespace) -> int:
                 print(error, file=sys.stderr)
                 return 2
             _stage(record, "delivered", "done")
-    _emit_record(record, args.json)
+            terminal_just_sent = not args.json and "terminal" in pending
+    if not terminal_just_sent:
+        _emit_record(record, args.json)
     return 0
 
 
@@ -334,7 +338,7 @@ def _resend(args: argparse.Namespace) -> int:
     retry_config = copy.copy(config)
     retry_config.outputs = pending
     try:
-        record.outputs_sent.update(deliver_module.send_outputs(deliver_module.message(concept, result, playlist), retry_config))
+        record.outputs_sent.update(deliver_module.send_outputs(deliver_module.message(concept, result, playlist, config), retry_config))
     except Exception as exc:
         error = f"delivery failed: {exc}"
         _stage(record, "delivered", "failed", error)
@@ -372,18 +376,18 @@ def _history(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(rows, separators=(",", ":")))
         return 0
-    print("date        model  genre  kept/dropped  mode  url  delivered")
-    for row in rows:
-        print(
-            f"{row['date']}  {row['model']}  {row['genre']}  {row['kept']}/{row['dropped']}  "
-            f"{row['mode']}  {row['url']}  {row['delivered']}"
-        )
+    table = [("date", "model", "genre", "kept/dropped", "mode", "url", "delivered")]
+    table.extend(
+        (row["date"], row["model"], row["genre"], f"{row['kept']}/{row['dropped']}", row["mode"], row["url"], row["delivered"])
+        for row in rows
+    )
+    _print_table(table)
     return 0
 
 
 def _links(_: argparse.Namespace) -> int:
     now = datetime.now(timezone.utc)
-    print("date        age  state  tracks")
+    rows: list[tuple[Any, ...]] = [("date", "age", "state", "tracks")]
     for record in state.list_runs():
         playlist = record.playlist or {}
         if playlist.get("mode") != "link" or not playlist.get("playlist_id"):
@@ -395,8 +399,15 @@ def _links(_: argparse.Namespace) -> int:
         state.record_link_check(record, alive, len(tracks), now)
         state.save(record)
         age = (now.date() - date.fromisoformat(record.date)).days
-        print(f"{record.date}  {age}  {'alive' if alive else 'dead'}  {len(tracks)}")
+        rows.append((record.date, age, "alive" if alive else "dead", len(tracks)))
+    _print_table(rows)
     return 0
+
+
+def _print_table(rows: list[tuple[Any, ...]]) -> None:
+    widths = [max(len(str(row[index])) for row in rows) for index in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(str(value).ljust(widths[index]) for index, value in enumerate(row)).rstrip())
 
 
 def _check_data_dir() -> tuple[bool, str]:
@@ -411,7 +422,7 @@ def _check_data_dir() -> tuple[bool, str]:
     return True, f"data directory is writable: {directory}"
 
 
-def _doctor_results(config: Config, offline: bool) -> list[dict[str, str]]:
+def _doctor_results(config: Config, offline: bool, deep: bool = False) -> list[dict[str, str]]:
     checks: list[dict[str, str]] = []
 
     def add(status: str, name: str, detail: str) -> None:
@@ -429,12 +440,17 @@ def _doctor_results(config: Config, offline: bool) -> list[dict[str, str]]:
         provider_results: list[tuple[str, bool, str]] = []
         for name in config.providers:
             pc = config.provider.get(name)
-            ok, reason = providers.check(pc) if pc else (False, f"missing [concept.{name}] config")
+            if pc and deep:
+                ok, reason = providers.deep_check(pc)
+            else:
+                ok, reason = providers.check(pc) if pc else (False, f"missing [concept.{name}] config")
             provider_results.append((name, ok, reason))
         any_ok = any(ok for _, ok, _ in provider_results)
         for index, (name, ok, reason) in enumerate(provider_results):
             later_ok = any(item[1] for item in provider_results[index + 1 :])
-            status = "OK" if ok else ("WARN" if later_ok or any_ok else "FAIL")
+            unverified = ok and "not verified until" in reason
+            retired = not ok and "(model_retired)" in reason
+            status = "FAIL" if retired else ("WARN" if unverified else ("OK" if ok else ("WARN" if later_ok or any_ok else "FAIL")))
             add(status, f"provider {name}", reason)
 
     if "ytm" in config.search:
@@ -477,7 +493,9 @@ def _doctor_results(config: Config, offline: bool) -> list[dict[str, str]]:
 
 
 def _doctor(args: argparse.Namespace) -> int:
-    results = _doctor_results(load_config(), args.offline)
+    if args.offline and args.deep:
+        raise RouletteError("--deep cannot be combined with --offline")
+    results = _doctor_results(load_config(), args.offline, args.deep)
     if args.json:
         print(json.dumps(results, separators=(",", ":")))
     else:
@@ -536,7 +554,7 @@ def _init(args: argparse.Namespace) -> int:
             print(guide.read_text())
         if not args.yes and input("Run YouTube sign-in setup now? [y/N]: ").strip().casefold() in ("y", "yes"):
             youtube.setup(load_config())
-    return _doctor(argparse.Namespace(json=False, offline=False))
+    return _doctor(argparse.Namespace(json=False, offline=False, deep=False))
 
 
 def _schedule_text(time_value: str) -> tuple[str, Path | None]:

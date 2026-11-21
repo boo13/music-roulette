@@ -39,7 +39,11 @@ def login_command(prompt: str, pc: ProviderConfig) -> list[str]:
 
 
 def _login(prompt: str, pc: ProviderConfig) -> str:
-    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("ANTHROPIC_API_KEY", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
+    }
     with tempfile.TemporaryDirectory(prefix="roulette-claude-") as tmp:
         result = run(login_command(prompt, pc), name=NAME, timeout=pc.timeout_s, cwd=tmp, env=env)
     return parse_login_output(result.stdout)
@@ -75,7 +79,11 @@ def parse_login_output(stdout: str) -> str:
 
 def _api(prompt: str, pc: ProviderConfig) -> str:
     anthropic = import_sdk("anthropic", NAME, "claude")
-    client = anthropic.Anthropic(api_key=api_key("ANTHROPIC_API_KEY", NAME), timeout=pc.timeout_s)
+    client = anthropic.Anthropic(
+        api_key=api_key("ANTHROPIC_API_KEY", NAME),
+        timeout=pc.timeout_s,
+        max_retries=0,
+    )
     response = client.messages.create(
         model=pc.model,
         max_tokens=16000,
@@ -104,10 +112,49 @@ def check_login(pc: ProviderConfig) -> tuple[bool, str]:
         return False, f"{NAME}: could not read sign-in status: {short(str(exc))}"
     if not status.get("loggedIn"):
         return False, f"{NAME}: not signed in; run `claude auth login`"
-    return True, f"{NAME}: claude is installed and signed in; model {pc.model} is checked on first use"
+    return True, f"{NAME}: claude is installed and signed in; model {pc.model} is not verified until first use or `roulette doctor --deep`"
 
 
 def list_api_models(pc: ProviderConfig) -> list[str]:
     anthropic = import_sdk("anthropic", NAME, "claude")
-    client = anthropic.Anthropic(api_key=api_key("ANTHROPIC_API_KEY", NAME), timeout=30)
+    client = anthropic.Anthropic(
+        api_key=api_key("ANTHROPIC_API_KEY", NAME),
+        timeout=pc.timeout_s,
+        max_retries=0,
+    )
     return [m.id for m in client.models.list(limit=1000)]
+
+
+def deep_check(pc: ProviderConfig, timeout_s: int) -> None:
+    if pc.route == "api":
+        anthropic = import_sdk("anthropic", NAME, "claude")
+        client = anthropic.Anthropic(
+            api_key=api_key("ANTHROPIC_API_KEY", NAME),
+            timeout=timeout_s,
+            max_retries=0,
+        )
+        client.messages.create(
+            model=pc.model,
+            max_tokens=4,
+            messages=[{"role": "user", "content": "Reply with the single word ok."}],
+        )
+        return
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("ANTHROPIC_API_KEY", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
+    }
+    command = [
+        binary(pc, "claude"),
+        "-p",
+        "--model",
+        pc.model,
+        "--output-format",
+        "text",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "Reply with the single word ok.",
+    ]
+    with tempfile.TemporaryDirectory(prefix="roulette-claude-") as tmp:
+        run(command, name=NAME, timeout=timeout_s, cwd=tmp, env=env)

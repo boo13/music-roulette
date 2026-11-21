@@ -38,16 +38,28 @@ class FakeRun:
         self.calls.append((cmd, kw))
         if self.on_call:
             self.on_call(cmd, kw)
-        if self.exc:
-            raise self.exc
-        return subprocess.CompletedProcess(cmd, self.returncode, self.stdout, self.stderr)
+        parent = self
+
+        class Process:
+            pid = 1234
+            returncode = parent.returncode
+
+            def communicate(self, timeout=None):
+                if timeout is not None:
+                    parent.calls[-1][1]["timeout"] = timeout
+                if parent.exc and timeout is not None:
+                    raise parent.exc
+                return parent.stdout, parent.stderr
+
+        return Process()
 
 
 @pytest.fixture
 def fake_run(monkeypatch):
     def install(**kw):
         fr = FakeRun(**kw)
-        monkeypatch.setattr(_common.subprocess, "run", fr)
+        monkeypatch.setattr(_common.subprocess, "Popen", fr)
+        monkeypatch.setattr(_common.os, "killpg", lambda *args: None)
         return fr
 
     return install
@@ -95,6 +107,16 @@ def test_run_wraps_timeout_and_missing(fake_run):
     assert "[concept.codex].command" in str(err.value)
 
 
+def test_run_starts_session_and_kills_process_group_on_timeout(fake_run, monkeypatch):
+    killed = []
+    fr = fake_run(exc=subprocess.TimeoutExpired(["tool"], 5))
+    monkeypatch.setattr(_common.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    with pytest.raises(ProviderError):
+        _common.run(["tool"], name="provider", timeout=5)
+    assert fr.calls[0][1]["start_new_session"] is True
+    assert killed == [(1234, _common.signal.SIGKILL)]
+
+
 def test_run_nonzero_includes_stdout_and_stderr(fake_run):
     fake_run(returncode=1, stdout="You've hit your usage limit. Try again at 11:35 PM.", stderr="")
     with pytest.raises(ProviderError) as err:
@@ -107,6 +129,7 @@ def test_run_nonzero_includes_stdout_and_stderr(fake_run):
 
 def test_claude_login_command_and_structured_output(fake_run, monkeypatch):
     monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "secret")
     out = {"type": "result", "subtype": "success", "is_error": False, "result": "", "structured_output": json.loads(ANSWER)}
     fr = fake_run(stdout=json.dumps(out))
     text = claude.generate("PROMPT", pc("claude", model="claude-opus-5-5", timeout_s=99))
@@ -119,6 +142,7 @@ def test_claude_login_command_and_structured_output(fake_run, monkeypatch):
     assert cmd[cmd.index("--tools") + 1] == ""
     assert cmd[-1] == "PROMPT"
     assert kw["timeout"] == 99 and "CLAUDECODE" not in kw["env"]
+    assert "ANTHROPIC_API_KEY" not in kw["env"]
     assert kw["cwd"] and not Path(kw["cwd"]).exists()
 
 
@@ -152,6 +176,17 @@ def test_codex_login_reads_last_message(fake_run):
     assert "--skip-git-repo-check" in cmd and "--ephemeral" in cmd
     assert cmd[cmd.index("--model") + 1] == "gpt-5.6-sol" and cmd[-1] == "PROMPT"
     assert seen["schema"]["additionalProperties"] is False
+
+
+def test_codex_login_removes_api_key(fake_run, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+
+    def write(cmd, kw):
+        Path(cmd[cmd.index("--output-last-message") + 1]).write_text(ANSWER)
+
+    fr = fake_run(on_call=write)
+    codex.generate("PROMPT", pc("codex"))
+    assert "OPENAI_API_KEY" not in fr.calls[0][1]["env"]
 
 
 def test_codex_login_usage_limit(fake_run):
@@ -294,10 +329,21 @@ def test_gemini_api(monkeypatch):
         return SimpleNamespace(text=ANSWER)
 
     client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
-    monkeypatch.setitem(sys.modules, "google.genai", SimpleNamespace(Client=lambda **kw: client))
-    assert gemini.generate("P", pc("gemini", route="api", model="gemini-4-argon")) == ANSWER
-    assert seen["model"] == "gemini-4-argon"
+    client_options = []
+    monkeypatch.setitem(sys.modules, "google.genai", SimpleNamespace(Client=lambda **kw: client_options.append(kw) or client))
+    assert gemini.generate("P", pc("gemini", route="api", model="configured-model", timeout_s=17)) == ANSWER
+    assert seen["model"] == "configured-model"
     assert seen["config"]["response_mime_type"] == "application/json"
+    assert client_options[0]["http_options"] == {"timeout": 17000}
+
+
+def test_gemini_model_list_has_timeout(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    options = []
+    client = SimpleNamespace(models=SimpleNamespace(list=lambda: []))
+    monkeypatch.setitem(sys.modules, "google.genai", SimpleNamespace(Client=lambda **kw: options.append(kw) or client))
+    gemini.list_api_models(pc("gemini", route="api", timeout_s=9))
+    assert options[0]["http_options"] == {"timeout": 9000}
 
 
 def test_gemini_api_retired_model_error_classified(monkeypatch):
@@ -322,9 +368,21 @@ def test_openai_api(monkeypatch):
         return SimpleNamespace(status="completed", output_text=ANSWER)
 
     client = SimpleNamespace(responses=SimpleNamespace(create=create))
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **kw: client))
+    options = []
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **kw: options.append(kw) or client))
     assert codex.generate("P", pc("codex", route="api", model="gpt-5.6-sol")) == ANSWER
     assert seen["text"]["format"]["type"] == "json_schema" and seen["model"] == "gpt-5.6-sol"
+    assert options[0]["max_retries"] == 0
+
+
+def test_anthropic_api_disables_retries(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    options = []
+    messages = FakeAnthropicMessages("end_turn")
+    client = SimpleNamespace(messages=messages)
+    monkeypatch.setitem(sys.modules, "anthropic", SimpleNamespace(Anthropic=lambda **kw: options.append(kw) or client))
+    claude.generate("P", pc("claude", route="api"))
+    assert options[0]["max_retries"] == 0
 
 
 # --- check ----------------------------------------------------------------
@@ -364,6 +422,7 @@ def test_check_login_claude_signed_in_and_out(monkeypatch, fake_run):
     monkeypatch.setattr(claude.shutil, "which", lambda exe: "/bin/claude")
     fake_run(stdout=json.dumps({"loggedIn": True}))
     assert providers.check(pc("claude"))[0]
+    assert "not verified until first use or `roulette doctor --deep`" in providers.check(pc("claude"))[1]
     fake_run(stdout=json.dumps({"loggedIn": False}))
     ok, msg = providers.check(pc("claude"))
     assert not ok and "claude auth login" in msg
@@ -373,6 +432,7 @@ def test_check_login_codex(monkeypatch, fake_run):
     monkeypatch.setattr(codex.shutil, "which", lambda exe: "/bin/codex")
     fake_run(stdout="Logged in using ChatGPT\n")
     assert providers.check(pc("codex"))[0]
+    assert "not verified until first use or `roulette doctor --deep`" in providers.check(pc("codex"))[1]
     fake_run(stdout="Not logged in\n", returncode=1)
     assert not providers.check(pc("codex"))[0]
 
@@ -389,6 +449,15 @@ def test_check_login_gemini_models(monkeypatch, fake_run):
 def test_check_unknown_route_and_provider():
     assert not providers.check(pc("claude", route="carrier-pigeon"))[0]
     assert not providers.check(pc("mistral"))[0]
+
+
+def test_deep_check_reports_retired_model_with_fix(monkeypatch):
+    module = SimpleNamespace(deep_check=lambda pc, timeout: (_ for _ in ()).throw(RuntimeError("unsupported model")))
+    monkeypatch.setitem(providers.MODULES, "test", module)
+    ok, message = providers.deep_check(pc("test"))
+    assert not ok
+    assert "model_retired" in message
+    assert "[concept.test].model" in message
 
 
 # --- file -----------------------------------------------------------------
