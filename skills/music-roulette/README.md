@@ -1,17 +1,13 @@
 # music-roulette skill
 
-One source, linked for all three agents on each Mac that uses it.
+An agent skill for Claude Code, Codex and Antigravity. The agent writes the playlist concept itself and runs `roulette make --concept`.
 
-| Agent | Link |
-|---|---|
-| Claude Code | `~/.claude/skills/music-roulette` |
-| Codex | `~/.codex/skills/music-roulette` |
-| Gemini / Antigravity | `~/.gemini/config/skills/music-roulette` |
-
-Each points at `skills/music-roulette` in this repository. Linked on the Mac Studio on 2026-11-20. Other Macs need their own links:
+Link it into each agent's skills folder from the repository root:
 
 ```bash
 for d in ~/.claude/skills ~/.codex/skills ~/.gemini/config/skills; do
   mkdir -p "$d" && ln -s "$PWD/skills/music-roulette" "$d/music-roulette"
 done
 ```
+
+Keep only the lines for the agents you use.
