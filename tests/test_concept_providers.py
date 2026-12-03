@@ -408,6 +408,7 @@ def test_check_gemini_api_retired(monkeypatch):
 
 def test_check_api_no_key(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(codex, "import_sdk", lambda *a: SimpleNamespace(OpenAI=lambda **kw: None))
     ok, msg = providers.check(pc("codex", route="api"))
     assert not ok and "OPENAI_API_KEY" in msg
 
