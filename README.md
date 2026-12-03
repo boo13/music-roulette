@@ -14,11 +14,26 @@ roulette make
 
 `roulette init` offers the model providers that work on your machine. `roulette make` prints the playlist URL when it finishes.
 
+## Use it from your agent
+
+Give Claude Code, Codex, or another coding agent this repository's URL and a theme, for example: "Use https://github.com/boo13/music-roulette to make me a playlist of 1980s Dunedin jangle pop." The agent writes the concept itself, so no model provider or `roulette init` is needed.
+
+Agents, follow these steps:
+
+1. Install the command if `roulette` is missing: `uv tool install git+https://github.com/boo13/music-roulette`. It needs [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer.
+2. Write the concept JSON described in [the skill](skills/music-roulette/SKILL.md): a genre, a short description, a playlist name, an optional quote, and 14 to 18 real released songs with at most two per artist. Save it to a temporary file outside the repository.
+3. Run `roulette preview --concept FILE` and show the user the picks and any dropped songs.
+4. Run `roulette make --concept FILE` and give the user the playlist link it prints.
+
+The link plays right away with no sign-in. YouTube Music shows it as **Untitled List**, caps it at 50 tracks, and the link expires after some days. To save lasting playlists to an account instead, see [Library setup](docs/library-setup.md).
+
+To make the skill load on its own, clone the repository and link `skills/music-roulette` into your agent's skills folder; [the skill README](skills/music-roulette/README.md) has the command.
+
 ## Supply a concept
 
 There are four ways to provide the same concept JSON:
 
-- Coding agent skill: ask Claude Code, Codex, or Antigravity to use the `music-roulette` skill. The agent runs `roulette make --concept /tmp/concept.json`.
+- Coding agent: see [Use it from your agent](#use-it-from-your-agent). The agent runs `roulette make --concept FILE`.
 - Signed-in model command: configure a provider with `route = "login"`, then run `roulette make`.
 - Model API: configure a provider with `route = "api"`, export its API key, then run `roulette make`.
 - Chat app paste: run `roulette prompt`, paste that prompt into a chat app, then paste its answer into `roulette make --concept -`.
